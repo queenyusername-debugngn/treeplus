@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+VERSION = "0.1.0"
+
+# ANSI colors
+BLUE = "\033[34m"
+CYAN = "\033[36m"
+RESET = "\033[0m"
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        prog="treeplus",
+        description="A simple directory tree visualizer."
+    )
+
+    parser.add_argument(
+        "path",
+        nargs="?",
+        default=".",
+        help="Directory to visualize (default: current directory)"
+    )
+
+    parser.add_argument(
+        "--depth",
+        type=int,
+        default=None,
+        help="Maximum traversal depth"
+    )
+
+    parser.add_argument(
+        "--hidden",
+        action="store_true",
+        help="Include hidden files and directories"
+    )
+
+    parser.add_argument(
+        "--ignore",
+        default="",
+        help="Comma-separated names to ignore"
+    )
+
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        help="Disable colored output"
+    )
+
+    parser.add_argument(
+        "-v", "--version",
+        action="version",
+        version=f"%(prog)s {VERSION}"
+    )
+
+    return parser.parse_args()
+
+
+def get_entries(directory, show_hidden, ignored):
+    try:
+        entries = list(directory.iterdir())
+    except PermissionError:
+        return []
+
+    filtered = []
+
+    for entry in entries:
+        if entry.name in ignored:
+            continue
+
+        if not show_hidden and entry.name.startswith("."):
+            continue
+
+        filtered.append(entry)
+
+    return sorted(
+        filtered,
+        key=lambda entry: (not entry.is_dir(), entry.name.lower())
+    )
+
+
+def print_tree(
+    directory,
+    prefix="",
+    depth=0,
+    max_depth=None,
+    show_hidden=False,
+    ignored=None,
+    color=True,
+    stats=None
+):
+    if ignored is None:
+        ignored = set()
+
+    if stats is None:
+        stats = {"files": 0, "dirs": 0}
+
+    if max_depth is not None and depth >= max_depth:
+        return stats
+
+    entries = get_entries(directory, show_hidden, ignored)
+
+    for index, entry in enumerate(entries):
+        is_last = index == len(entries) - 1
+
+        connector = "└── " if is_last else "├── "
+        next_prefix = prefix + ("    " if is_last else "│   ")
+
+        if entry.is_dir():
+            stats["dirs"] += 1
+            name = entry.name + "/"
+
+            if color:
+                name = f"{BLUE}{name}{RESET}"
+
+        else:
+            stats["files"] += 1
+            name = entry.name
+
+            if color:
+                name = f"{CYAN}{name}{RESET}"
+
+        print(prefix + connector + name)
+
+        if entry.is_dir() and not entry.is_symlink():
+            print_tree(
+                entry,
+                prefix=next_prefix,
+                depth=depth + 1,
+                max_depth=max_depth,
+                show_hidden=show_hidden,
+                ignored=ignored,
+                color=color,
+                stats=stats
+            )
+
+    return stats
+
+
+def main():
+    args = parse_args()
+
+    root = Path(args.path).expanduser()
+
+    if not root.exists():
+        print(f"treeplus: path does not exist: {root}", file=sys.stderr)
+        sys.exit(1)
+
+    if not root.is_dir():
+        print(f"treeplus: not a directory: {root}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.depth is not None and args.depth < 0:
+        print("treeplus: depth cannot be negative", file=sys.stderr)
+        sys.exit(1)
+
+    ignored = {
+        name.strip()
+        for name in args.ignore.split(",")
+        if name.strip()
+    }
+
+    color = not args.no_color and sys.stdout.isatty()
+
+    print(root.resolve())
+
+    stats = print_tree(
+        root,
+        max_depth=args.depth,
+        show_hidden=args.hidden,
+        ignored=ignored,
+        color=color
+    )
+
+    print()
+    print(
+        f"{stats['dirs']} directories, "
+        f"{stats['files']} files"
+    )
+
+
+if __name__ == "__main__":
+    main()
